@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 
 from .config import settings
@@ -10,7 +12,26 @@ from .storage import (
     generate_upload_url,
 )
 
-app = FastAPI(title="discordia-media")
+#Crea el bucket automaticamente si todavia no existe
+def ensure_bucket_exists() -> None:
+    from .storage import _client
+
+    try:
+        _client.head_bucket(Bucket=settings.storage_bucket)
+    except Exception:
+        try:
+            _client.create_bucket(Bucket=settings.storage_bucket)
+        except Exception as exc:
+            print(f"No se pudo crear el bucket automaticamente: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_bucket_exists()
+    yield
+
+
+app = FastAPI(title="discordia-media", lifespan=lifespan)
 
 
 @app.post("/media/presign", response_model=PresignResponse)

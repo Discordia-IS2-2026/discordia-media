@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.main import app
 
 client = TestClient(app)
@@ -90,3 +91,40 @@ def test_delete_media_invoca_al_storage_con_la_key_correcta():
 
     assert response.status_code == 204
     mock_delete.assert_called_once_with("avatar/algo.png")
+
+
+def test_ensure_bucket_exists_no_crea_nada_si_el_bucket_ya_existe():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_bucket.return_value = {}
+        from app.main import ensure_bucket_exists
+
+        ensure_bucket_exists()
+
+    mock_client.create_bucket.assert_not_called()
+
+
+def test_ensure_bucket_exists_crea_el_bucket_si_no_existe():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_bucket.side_effect = Exception("bucket inexistente")
+        from app.main import ensure_bucket_exists
+
+        ensure_bucket_exists()
+
+    mock_client.create_bucket.assert_called_once_with(Bucket=settings.storage_bucket)
+
+
+def test_ensure_bucket_exists_no_rompe_si_tampoco_puede_crearlo():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_bucket.side_effect = Exception("bucket inexistente")
+        mock_client.create_bucket.side_effect = Exception("storage caido")
+        from app.main import ensure_bucket_exists
+
+        ensure_bucket_exists()  # no debe lanzar ninguna excepcion
+
+
+def test_lifespan_crea_el_bucket_al_arrancar_la_app():
+    with patch("app.main.ensure_bucket_exists") as mock_ensure:
+        with TestClient(app):
+            pass
+
+    mock_ensure.assert_called_once()
