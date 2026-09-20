@@ -9,6 +9,7 @@ from .storage import (
     build_object_key,
     build_public_url,
     delete_object,
+    ensure_public_read_policy,
     generate_upload_url,
 )
 
@@ -24,6 +25,10 @@ def ensure_bucket_exists() -> None:
         except Exception as exc:
             print(f"No se pudo crear el bucket automaticamente: {exc}")
 
+    try:
+        ensure_public_read_policy()
+    except Exception as exc:
+        print(f"No se pudo aplicar la politica de lectura publica: {exc}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

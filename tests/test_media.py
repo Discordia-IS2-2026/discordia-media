@@ -128,3 +128,32 @@ def test_lifespan_crea_el_bucket_al_arrancar_la_app():
             pass
 
     mock_ensure.assert_called_once()
+
+
+def test_ensure_bucket_exists_aplica_politica_de_lectura_publica():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_bucket.return_value = {}
+        from app.main import ensure_bucket_exists
+
+        ensure_bucket_exists()
+
+    mock_client.put_bucket_policy.assert_called_once()
+    kwargs = mock_client.put_bucket_policy.call_args.kwargs
+    assert kwargs["Bucket"] == settings.storage_bucket
+    assert "s3:GetObject" in kwargs["Policy"]
+
+
+def test_ensure_bucket_exists_no_rompe_si_la_politica_falla():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_bucket.return_value = {}
+        mock_client.put_bucket_policy.side_effect = Exception("storage caido")
+        from app.main import ensure_bucket_exists
+
+        ensure_bucket_exists()  # no debe lanzar ninguna excepcion
+
+def test_lifespan_crea_el_bucket_al_arrancar_la_app():
+    with patch("app.main.ensure_bucket_exists") as mock_ensure:
+        with TestClient(app):
+            pass
+
+    mock_ensure.assert_called_once()

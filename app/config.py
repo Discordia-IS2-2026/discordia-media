@@ -4,6 +4,7 @@ import os
 #Define cuanto pesa cada tipo de archivo permitido y que formatos acepta
 class Settings:
     storage_endpoint: str = os.environ["STORAGE_ENDPOINT"]
+    storage_public_endpoint: str = os.environ["STORAGE_PUBLIC_ENDPOINT"]
     storage_access_key: str = os.environ["STORAGE_ACCESS_KEY"]
     storage_secret_key: str = os.environ["STORAGE_SECRET_KEY"]
     storage_bucket: str = os.environ["STORAGE_BUCKET"]
