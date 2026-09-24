@@ -1,0 +1,80 @@
+import json
+import uuid
+
+import boto3
+from botocore.client import Config
+
+from .config import settings
+
+
+_client = boto3.client(
+    "s3",
+    endpoint_url=settings.storage_endpoint,
+    aws_access_key_id=settings.storage_access_key,
+    aws_secret_access_key=settings.storage_secret_key,
+    config=Config(signature_version="s3v4"),
+)
+
+# Cliente separado, apuntando al endpoint PUBLICO (el que el navegador
+# puede resolver). generate_presigned_url no hace ninguna llamada de red
+# -- solo calcula una firma localmente -- asi que es seguro que este
+# cliente use un endpoint al que discordia-media en si no necesita
+# conectarse nunca. Sin esto, la URL quedaria firmada para el host
+# interno de Docker ("minio"), que el navegador no puede resolver.
+_presign_client = boto3.client(
+    "s3",
+    endpoint_url=settings.storage_public_endpoint,
+    aws_access_key_id=settings.storage_access_key,
+    aws_secret_access_key=settings.storage_secret_key,
+    config=Config(signature_version="s3v4"),
+)
+
+PRESIGN_EXPIRATION_SECONDS = 300  # 5 minutos para completar la subida
+
+
+def build_object_key(purpose: str, content_type: str) -> str:
+    extension = content_type.split("/")[-1]
+    return f"{purpose}/{uuid.uuid4()}.{extension}"
+
+
+def generate_upload_url(object_key: str, content_type: str) -> str:
+    return _presign_client.generate_presigned_url(
+        ClientMethod="put_object",
+        Params={
+            "Bucket": settings.storage_bucket,
+            "Key": object_key,
+            "ContentType": content_type,
+        },
+        ExpiresIn=PRESIGN_EXPIRATION_SECONDS,
+    )
+
+
+def build_public_url(object_key: str) -> str:
+    return f"{settings.storage_public_base_url}/{object_key}"
+
+#Permite GET anonimo sobre cualquier objeto del bucket.
+#Sin esto, un bucket recien creado en Minio es privado por defecto
+def public_read_policy(bucket: str) -> str:
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Principal": "*",
+                    "Action": ["s3:GetObject"],
+                    "Resource": [f"arn:aws:s3:::{bucket}/*"],
+                }
+            ],
+        }
+    )
+
+def ensure_public_read_policy() -> None:
+    _client.put_bucket_policy(
+        Bucket=settings.storage_bucket,
+        Policy=public_read_policy(settings.storage_bucket),
+    )
+
+#Usado al reemplazar o eliminar media, para no dejar archivos huerfanos
+def delete_object(object_key: str) -> None:
+    _client.delete_object(Bucket=settings.storage_bucket, Key=object_key)
