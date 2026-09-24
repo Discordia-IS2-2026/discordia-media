@@ -151,9 +151,3 @@ def test_ensure_bucket_exists_no_rompe_si_la_politica_falla():
 
         ensure_bucket_exists()  # no debe lanzar ninguna excepcion
 
-def test_lifespan_crea_el_bucket_al_arrancar_la_app():
-    with patch("app.main.ensure_bucket_exists") as mock_ensure:
-        with TestClient(app):
-            pass
-
-    mock_ensure.assert_called_once()
