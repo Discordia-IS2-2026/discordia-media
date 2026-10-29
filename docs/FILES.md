@@ -48,7 +48,7 @@ directamente (`os.environ[...]`, sin valor por default). Si falta
 alguna, el proceso **ni arranca** — falla fuerte y claro, en vez de
 arrancar a medias. Define también, como diccionarios, cuánto pesa el
 límite máximo y qué formatos están permitidos **según el propósito**
-del archivo (`avatar`, `server_icon`, `emoji`, `attachment`) — esto
+del archivo (`avatar`, `server_icon`, `server_banner`, `emoji`, `attachment`) — esto
 existe porque el RNF fija límites distintos según qué se sube (5 MB
 vs. 10 MB).
 
@@ -62,13 +62,13 @@ compara.
 **Qué hace**: define, con Pydantic, la forma exacta del request
 (`purpose`, `content_type`, `size_bytes`) y de la respuesta
 (`upload_url`, `public_url`, `object_key`, `expires_in_seconds`).
-`Purpose = Literal["avatar", "server_icon", "emoji", "attachment"]`
+`Purpose = Literal["avatar", "server_icon", "server_banner", "emoji", "attachment"]`
 restringe los valores posibles a nivel de tipo — si alguien manda
-`"purpose": "banner"`, FastAPI rechaza el request con un `422`
+`"purpose": "wallpaper"`, FastAPI rechaza el request con un `422`
 **antes** de que la lógica de negocio lo vea.
 
 **Ejemplo**: `PresignRequest(purpose="avatar", content_type="image/png", size_bytes=1000)`
-es válido; `PresignRequest(purpose="banner", ...)` ni siquiera
+es válido; `PresignRequest(purpose="wallpaper", ...)` ni siquiera
 construye el objeto, tira un error de validación.
 
 ## `app/storage.py`

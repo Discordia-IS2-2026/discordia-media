@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Purpose = Literal["avatar", "server_icon", "emoji", "attachment"]
+Purpose = Literal["avatar", "server_icon", "server_banner", "emoji", "attachment"]
 
 
 class PresignRequest(BaseModel):
