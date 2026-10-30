@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.config import settings
@@ -44,10 +46,11 @@ def test_presign_exitoso_devuelve_url_firmada(mock_generate_url):
     mock_generate_url.assert_called_once()
 
 
-def test_presign_acepta_los_cuatro_propositos_documentados():
+def test_presign_acepta_los_cinco_propositos_documentados():
     casos = [
         ("avatar", "image/jpeg"),
         ("server_icon", "image/webp"),
+        ("server_banner", "image/png"),
         ("emoji", "image/gif"),
         ("attachment", "application/pdf"),
     ]
@@ -58,6 +61,62 @@ def test_presign_acepta_los_cuatro_propositos_documentados():
                 json={"purpose": purpose, "content_type": content_type, "size_bytes": 100},
             )
             assert response.status_code == 200, f"fallo con purpose={purpose}"
+
+
+@pytest.mark.parametrize("content_type", ["image/jpeg", "image/png", "image/webp"])
+def test_presign_server_banner_acepta_jpeg_png_y_webp_hasta_5_mb(content_type):
+    cinco_mb = 5 * 1024 * 1024
+    with patch("app.main.generate_upload_url", return_value="https://storage.example/x"):
+        response = client.post(
+            "/media/presign",
+            json={"purpose": "server_banner", "content_type": content_type, "size_bytes": cinco_mb},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["object_key"].startswith("server_banner/")
+    assert body["public_url"].endswith(body["object_key"])
+
+
+@pytest.mark.parametrize("content_type", ["image/gif", "application/pdf", "image/svg+xml"])
+def test_presign_server_banner_rechaza_otros_formatos_con_error_descriptivo(content_type):
+    response = client.post(
+        "/media/presign",
+        json={"purpose": "server_banner", "content_type": content_type, "size_bytes": 1000},
+    )
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "Formato no soportado para 'server_banner'" in detail
+    assert "image/jpeg, image/png, image/webp" in detail
+
+
+def test_presign_server_banner_rechaza_mas_de_5_mb():
+    response = client.post(
+        "/media/presign",
+        json={
+            "purpose": "server_banner",
+            "content_type": "image/webp",
+            "size_bytes": 5 * 1024 * 1024 + 1,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "supera el máximo de 5 MB permitido para 'server_banner'" in response.json()["detail"]
+
+
+def test_presign_server_banner_tiene_las_mismas_reglas_que_server_icon():
+    assert settings.allowed_types_by_purpose["server_banner"] == settings.allowed_types_by_purpose["server_icon"]
+    assert settings.max_bytes_by_purpose["server_banner"] == settings.max_bytes_by_purpose["server_icon"]
+
+
+def test_presign_rechaza_un_proposito_desconocido():
+    response = client.post(
+        "/media/presign",
+        json={"purpose": "banner", "content_type": "image/png", "size_bytes": 1000},
+    )
+
+    assert response.status_code == 422
 
 
 def test_livez_no_depende_de_ninguna_infraestructura():
