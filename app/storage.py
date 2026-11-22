@@ -3,6 +3,7 @@ import uuid
 
 import boto3
 from botocore.client import Config
+from botocore.exceptions import ClientError
 
 from .config import settings
 
@@ -37,13 +38,17 @@ def build_object_key(purpose: str, content_type: str) -> str:
     return f"{purpose}/{uuid.uuid4()}.{extension}"
 
 
-def generate_upload_url(object_key: str, content_type: str) -> str:
+#ContentLength entra en la firma (X-Amz-SignedHeaders): si el PUT manda otro
+#tamaño, el storage lo rechaza. Sin esto el límite por purpose solo valdría
+#para lo que el cliente declara al pedir el presign.
+def generate_upload_url(object_key: str, content_type: str, size_bytes: int) -> str:
     return _presign_client.generate_presigned_url(
         ClientMethod="put_object",
         Params={
             "Bucket": settings.storage_bucket,
             "Key": object_key,
             "ContentType": content_type,
+            "ContentLength": size_bytes,
         },
         ExpiresIn=PRESIGN_EXPIRATION_SECONDS,
     )
@@ -74,6 +79,20 @@ def ensure_public_read_policy() -> None:
         Bucket=settings.storage_bucket,
         Policy=public_read_policy(settings.storage_bucket),
     )
+
+#Tamaño y tipo reales de un objeto ya subido, o None si no existe.
+#Lo usa messaging para no confiar en lo que declara el cliente de un adjunto.
+def head_object(object_key: str) -> dict | None:
+    try:
+        response = _client.head_object(Bucket=settings.storage_bucket, Key=object_key)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            return None
+        raise
+    return {
+        "size_bytes": response["ContentLength"],
+        "content_type": response.get("ContentType", "application/octet-stream"),
+    }
 
 #Usado al reemplazar o eliminar media, para no dejar archivos huerfanos
 def delete_object(object_key: str) -> None:
