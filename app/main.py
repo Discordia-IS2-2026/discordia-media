@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 
 from .config import settings
-from .schemas import PresignRequest, PresignResponse
+from .schemas import MediaObject, PresignRequest, PresignResponse
 from .storage import (
     PRESIGN_EXPIRATION_SECONDS,
     build_object_key,
@@ -11,6 +11,7 @@ from .storage import (
     delete_object,
     ensure_public_read_policy,
     generate_upload_url,
+    head_object,
 )
 
 #Crea el bucket automaticamente si todavia no existe
@@ -58,7 +59,7 @@ def presign_upload(payload: PresignRequest) -> PresignResponse:
         )
 
     object_key = build_object_key(payload.purpose, payload.content_type)
-    upload_url = generate_upload_url(object_key, payload.content_type)
+    upload_url = generate_upload_url(object_key, payload.content_type, payload.size_bytes)
 
     return PresignResponse(
         upload_url=upload_url,
@@ -66,6 +67,15 @@ def presign_upload(payload: PresignRequest) -> PresignResponse:
         object_key=object_key,
         expires_in_seconds=PRESIGN_EXPIRATION_SECONDS,
     )
+
+#Metadatos reales de un objeto subido. Lo usa messaging para validar adjuntos
+#(que existan y que su tipo y tamaño cumplan las reglas de "attachment").
+@app.get("/media/objects/{object_key:path}", response_model=MediaObject)
+def get_media_object(object_key: str) -> MediaObject:
+    found = head_object(object_key)
+    if found is None:
+        raise HTTPException(status_code=404, detail="El archivo no existe")
+    return MediaObject(object_key=object_key, **found)
 
 #Llamado por otros servicios al reemplazar un avatar, para no dejar archivos huerfanos en el bucket
 @app.delete("/media/{object_key:path}", status_code=204)

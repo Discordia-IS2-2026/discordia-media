@@ -210,3 +210,94 @@ def test_ensure_bucket_exists_no_rompe_si_la_politica_falla():
 
         ensure_bucket_exists()  # no debe lanzar ninguna excepcion
 
+
+
+@patch("app.main.generate_upload_url", return_value="https://storage.example/x")
+def test_presign_firma_el_tamaño_declarado(mock_generate_url):
+    response = client.post(
+        "/media/presign",
+        json={"purpose": "attachment", "content_type": "application/pdf", "size_bytes": 4321},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["object_key"].startswith("attachment/")
+    mock_generate_url.assert_called_once()
+    assert mock_generate_url.call_args.args[2] == 4321
+
+
+def test_generate_upload_url_incluye_content_length_en_los_headers_firmados():
+    from app.storage import generate_upload_url
+
+    url = generate_upload_url("attachment/a.pdf", "application/pdf", 1234)
+
+    assert "X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost" in url
+
+
+@pytest.mark.parametrize(
+    "content_type", ["image/jpeg", "image/png", "image/webp", "application/pdf"]
+)
+def test_presign_attachment_acepta_imagenes_y_pdf_hasta_10_mb(content_type):
+    with patch("app.main.generate_upload_url", return_value="https://storage.example/x"):
+        response = client.post(
+            "/media/presign",
+            json={
+                "purpose": "attachment",
+                "content_type": content_type,
+                "size_bytes": 10 * 1024 * 1024,
+            },
+        )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("content_type", ["application/zip", "text/plain", "image/svg+xml"])
+def test_presign_attachment_rechaza_otros_formatos(content_type):
+    response = client.post(
+        "/media/presign",
+        json={"purpose": "attachment", "content_type": content_type, "size_bytes": 100},
+    )
+
+    assert response.status_code == 422
+    assert "Formato no soportado para 'attachment'" in response.json()["detail"]
+
+
+def test_presign_attachment_rechaza_mas_de_10_mb():
+    response = client.post(
+        "/media/presign",
+        json={
+            "purpose": "attachment",
+            "content_type": "image/png",
+            "size_bytes": 10 * 1024 * 1024 + 1,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "supera el máximo de 10 MB permitido para 'attachment'" in response.json()["detail"]
+
+
+def test_get_media_object_devuelve_tamaño_y_tipo_reales():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_object.return_value = {"ContentLength": 2048, "ContentType": "image/png"}
+        response = client.get("/media/objects/attachment/abc.png")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "object_key": "attachment/abc.png",
+        "size_bytes": 2048,
+        "content_type": "image/png",
+    }
+    mock_client.head_object.assert_called_once_with(
+        Bucket=settings.storage_bucket, Key="attachment/abc.png"
+    )
+
+
+def test_get_media_object_responde_404_si_no_existe():
+    from botocore.exceptions import ClientError
+
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_object.side_effect = ClientError(
+            {"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject"
+        )
+        response = client.get("/media/objects/attachment/nada.png")
+
+    assert response.status_code == 404

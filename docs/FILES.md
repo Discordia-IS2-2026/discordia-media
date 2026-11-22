@@ -80,7 +80,11 @@ que alguien intente manipular la ruta del archivo. `generate_upload_url`
 le pide a `boto3` que firme una URL de tipo `PUT`, válida por 5
 minutos — esa es la "URL presignada": ya trae la autorización
 incluida, así el cliente puede subir directo sin tener las
-credenciales reales del bucket. `build_public_url` arma la URL final
+credenciales reales del bucket. El tamaño declarado (`ContentLength`)
+entra en la firma: si el `PUT` manda otro tamaño, el storage lo rechaza,
+así el límite por purpose vale también para lo que de verdad se sube.
+`head_object` devuelve el tamaño y el tipo reales de un objeto ya subido
+(o `None` si no existe). `build_public_url` arma la URL final
 para guardar en otro servicio (ej. el perfil de un usuario).
 `delete_object` borra un archivo — se usa para no dejar huérfanos
 cuando alguien reemplaza su avatar.
@@ -92,8 +96,10 @@ como `avatar/3f9a1c2e-....png` — nunca `mi-foto-de-perfil.png`.
 
 **Qué hace**: expone los endpoints HTTP reales. `POST /media/presign`
 valida tipo y tamaño (usando `config.py`), y si pasa, llama a
-`storage.py` para generar la URL firmada. `DELETE /media/{object_key}`
-borra un archivo. `GET /livez` responde `200` sin tocar nada externo.
+`storage.py` para generar la URL firmada. `GET /media/objects/{object_key}`
+devuelve `size_bytes` y `content_type` reales de un archivo subido (404 si
+no existe): messaging lo usa para validar los adjuntos de un mensaje.
+`DELETE /media/{object_key}` borra un archivo. `GET /livez` responde `200` sin tocar nada externo.
 `GET /readyz` sí llama a `head_bucket` contra el storage real — si no
 responde, da `503` con el motivo, en vez de colgarse o mentir que está
 bien.
