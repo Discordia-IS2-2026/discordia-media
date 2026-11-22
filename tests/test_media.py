@@ -234,9 +234,18 @@ def test_generate_upload_url_incluye_content_length_en_los_headers_firmados():
 
 
 @pytest.mark.parametrize(
-    "content_type", ["image/jpeg", "image/png", "image/webp", "application/pdf"]
+    "content_type",
+    [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "application/pdf",
+        "video/mp4",
+        "video/webm",
+        "video/quicktime",
+    ],
 )
-def test_presign_attachment_acepta_imagenes_y_pdf_hasta_10_mb(content_type):
+def test_presign_attachment_acepta_imagenes_pdf_y_videos_hasta_10_mb(content_type):
     with patch("app.main.generate_upload_url", return_value="https://storage.example/x"):
         response = client.post(
             "/media/presign",
@@ -301,3 +310,24 @@ def test_get_media_object_responde_404_si_no_existe():
         response = client.get("/media/objects/attachment/nada.png")
 
     assert response.status_code == 404
+
+
+@patch("app.main.generate_upload_url", return_value="https://storage.example/x")
+def test_presign_attachment_video_mov_usa_la_extension_del_subtipo(_mock):
+    response = client.post(
+        "/media/presign",
+        json={"purpose": "attachment", "content_type": "video/quicktime", "size_bytes": 100},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["object_key"].endswith(".quicktime")
+
+
+@pytest.mark.parametrize("content_type", ["video/x-msvideo", "video/x-matroska"])
+def test_presign_attachment_rechaza_otros_videos(content_type):
+    response = client.post(
+        "/media/presign",
+        json={"purpose": "attachment", "content_type": content_type, "size_bytes": 100},
+    )
+
+    assert response.status_code == 422

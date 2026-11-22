@@ -10,7 +10,8 @@ class Settings:
     storage_bucket: str = os.environ["STORAGE_BUCKET"]
     storage_public_base_url: str = os.environ["STORAGE_PUBLIC_BASE_URL"]
 
-    #Límites del RNF: 5 MB para avatares/íconos/banners/emojis, 10 MB para adjuntos.
+    #Límites del RNF: 5 MB para avatares/íconos/banners/emojis, 10 MB para adjuntos
+    #(también los videos, por ahora).
     #El banner del servidor sigue las reglas del ícono, por analogía con el RNF.
     max_bytes_by_purpose: dict[str, int] = {
         "avatar": 5 * 1024 * 1024,
@@ -25,7 +26,15 @@ class Settings:
         "server_icon": {"image/jpeg", "image/png", "image/webp"},
         "server_banner": {"image/jpeg", "image/png", "image/webp"},
         "emoji": {"image/png", "image/webp", "image/gif"},
-        "attachment": {"image/jpeg", "image/png", "image/webp", "application/pdf"},
+        "attachment": {
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "application/pdf",
+            "video/mp4",
+            "video/webm",
+            "video/quicktime",
+        },
     }
 
 
