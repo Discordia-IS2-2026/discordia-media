@@ -97,3 +97,13 @@ def head_object(object_key: str) -> dict | None:
 #Usado al reemplazar o eliminar media, para no dejar archivos huerfanos
 def delete_object(object_key: str) -> None:
     _client.delete_object(Bucket=settings.storage_bucket, Key=object_key)
+
+#Copia del lado del storage (sin bajar el archivo). Lo usa messaging al reenviar
+#un mensaje: el reenviado tiene su propia copia, asi borrar uno no rompe el otro.
+def copy_object(source_key: str, target_key: str) -> None:
+    _client.copy_object(
+        Bucket=settings.storage_bucket,
+        Key=target_key,
+        CopySource={"Bucket": settings.storage_bucket, "Key": source_key},
+        MetadataDirective="COPY",
+    )
