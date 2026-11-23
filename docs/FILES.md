@@ -99,6 +99,10 @@ valida tipo y tamaño (usando `config.py`), y si pasa, llama a
 `storage.py` para generar la URL firmada. `GET /media/objects/{object_key}`
 devuelve `size_bytes` y `content_type` reales de un archivo subido (404 si
 no existe): messaging lo usa para validar los adjuntos de un mensaje.
+`POST /media/copy` (`{"object_key": "attachment/..."}`) copia un adjunto en el
+storage con una key nueva y devuelve `object_key` y `public_url` (404 si no existe,
+422 si no es un adjunto): messaging lo usa al reenviar un mensaje, para que el
+reenviado tenga su propia copia. Es interno: el gateway no la expone.
 `DELETE /media/{object_key}` borra un archivo. `GET /livez` responde `200` sin tocar nada externo.
 `GET /readyz` sí llama a `head_bucket` contra el storage real — si no
 responde, da `503` con el motivo, en vez de colgarse o mentir que está

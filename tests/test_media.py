@@ -331,3 +331,50 @@ def test_presign_attachment_rechaza_otros_videos(content_type):
     )
 
     assert response.status_code == 422
+
+
+SOURCE_KEY = "attachment/0b6e1f3a-2c4d-4e5f-8a9b-0c1d2e3f4a5b.png"
+
+
+def test_copy_media_copia_el_adjunto_con_una_key_nueva():
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_object.return_value = {"ContentLength": 10, "ContentType": "image/png"}
+        response = client.post("/media/copy", json={"object_key": SOURCE_KEY})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["object_key"].startswith("attachment/")
+    assert body["object_key"].endswith(".png")
+    assert body["object_key"] != SOURCE_KEY
+    assert body["public_url"] == f"{settings.storage_public_base_url}/{body['object_key']}"
+    mock_client.copy_object.assert_called_once_with(
+        Bucket=settings.storage_bucket,
+        Key=body["object_key"],
+        CopySource={"Bucket": settings.storage_bucket, "Key": SOURCE_KEY},
+        MetadataDirective="COPY",
+    )
+
+
+def test_copy_media_responde_404_si_el_original_no_existe():
+    from botocore.exceptions import ClientError
+
+    with patch("app.storage._client") as mock_client:
+        mock_client.head_object.side_effect = ClientError(
+            {"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject"
+        )
+        response = client.post("/media/copy", json={"object_key": SOURCE_KEY})
+
+    assert response.status_code == 404
+    mock_client.copy_object.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "object_key",
+    ["avatar/0b6e1f3a-2c4d-4e5f-8a9b-0c1d2e3f4a5b.png", "attachment/../avatar/x.png", "attachment/x.png"],
+)
+def test_copy_media_solo_copia_adjuntos(object_key):
+    with patch("app.storage._client") as mock_client:
+        response = client.post("/media/copy", json={"object_key": object_key})
+
+    assert response.status_code == 422
+    mock_client.copy_object.assert_not_called()

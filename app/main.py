@@ -1,13 +1,16 @@
+import re
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 
 from .config import settings
-from .schemas import MediaObject, PresignRequest, PresignResponse
+from .schemas import CopyRequest, CopyResponse, MediaObject, PresignRequest, PresignResponse
 from .storage import (
     PRESIGN_EXPIRATION_SECONDS,
     build_object_key,
     build_public_url,
+    copy_object,
     delete_object,
     ensure_public_read_policy,
     generate_upload_url,
@@ -38,6 +41,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="discordia-media", lifespan=lifespan)
+
+#Las keys que arma build_object_key para "attachment": attachment/<uuid4>.<subtipo>
+ATTACHMENT_KEY_RE = re.compile(
+    r"attachment/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9.+-]{1,20}"
+)
 
 
 @app.post("/media/presign", response_model=PresignResponse)
@@ -76,6 +84,21 @@ def get_media_object(object_key: str) -> MediaObject:
     if found is None:
         raise HTTPException(status_code=404, detail="El archivo no existe")
     return MediaObject(object_key=object_key, **found)
+
+#Copia un adjunto con una key nueva. Lo usa messaging al reenviar un mensaje:
+#el reenviado no comparte el archivo con el original, asi borrar uno no le
+#saca el archivo al otro. Solo adjuntos; el gateway no la expone a los clientes.
+@app.post("/media/copy", response_model=CopyResponse, status_code=201)
+def copy_media(payload: CopyRequest) -> CopyResponse:
+    source_key = payload.object_key
+    if not ATTACHMENT_KEY_RE.fullmatch(source_key):
+        raise HTTPException(status_code=422, detail="Solo se pueden copiar adjuntos")
+    if head_object(source_key) is None:
+        raise HTTPException(status_code=404, detail="El archivo no existe")
+    extension = source_key.rsplit(".", 1)[1]
+    target_key = f"attachment/{uuid.uuid4()}.{extension}"
+    copy_object(source_key, target_key)
+    return CopyResponse(object_key=target_key, public_url=build_public_url(target_key))
 
 #Llamado por otros servicios al reemplazar un avatar, para no dejar archivos huerfanos en el bucket
 @app.delete("/media/{object_key:path}", status_code=204)
