@@ -33,8 +33,18 @@ _presign_client = boto3.client(
 PRESIGN_EXPIRATION_SECONDS = 300  # 5 minutos para completar la subida
 
 
+#Extensiones para los tipos cuyo subtipo MIME no sirve como extension
+#("text/plain" -> "plain", "...wordprocessingml.document" -> larguisimo).
+EXTENSION_BY_CONTENT_TYPE = {
+    "text/plain": "txt",
+    "application/zip": "zip",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+}
+
+
 def build_object_key(purpose: str, content_type: str) -> str:
-    extension = content_type.split("/")[-1]
+    extension = EXTENSION_BY_CONTENT_TYPE.get(content_type, content_type.split("/")[-1])
     return f"{purpose}/{uuid.uuid4()}.{extension}"
 
 
