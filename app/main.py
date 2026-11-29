@@ -2,9 +2,10 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 
 from .config import settings
+from .premium import is_premium
 from .schemas import CopyRequest, CopyResponse, MediaObject, PresignRequest, PresignResponse
 from .storage import (
     PRESIGN_EXPIRATION_SECONDS,
@@ -48,8 +49,34 @@ ATTACHMENT_KEY_RE = re.compile(
 )
 
 
+MB = 1024 * 1024
+
+
+def _mb(size_bytes: int) -> int:
+    return size_bytes // MB
+
+
+#Limite del proposito para este usuario. Solo consulta a Billing cuando hace falta:
+#si el archivo entra en el limite estandar, la respuesta no depende de Premium.
+def _max_bytes_for(
+    payload: PresignRequest, user_id: str | None, authorization: str | None, trace_id: str | None
+) -> tuple[int, bool]:
+    standard = settings.max_bytes_by_purpose[payload.purpose]
+    premium_limit = settings.premium_max_bytes_by_purpose.get(payload.purpose)
+    if premium_limit is None or payload.size_bytes <= standard:
+        return standard, False
+    if is_premium(user_id, authorization, trace_id):
+        return premium_limit, True
+    return standard, False
+
+
 @app.post("/media/presign", response_model=PresignResponse)
-def presign_upload(payload: PresignRequest) -> PresignResponse:
+def presign_upload(
+    payload: PresignRequest,
+    x_user_id: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    x_trace_id: str | None = Header(default=None),
+) -> PresignResponse:
     allowed_types = settings.allowed_types_by_purpose[payload.purpose]
     if payload.content_type not in allowed_types:
         raise HTTPException(
@@ -58,13 +85,16 @@ def presign_upload(payload: PresignRequest) -> PresignResponse:
             f"Permitidos: {', '.join(sorted(allowed_types))}",
         )
 
-    max_bytes = settings.max_bytes_by_purpose[payload.purpose]
+    max_bytes, premium = _max_bytes_for(payload, x_user_id, authorization, x_trace_id)
     if payload.size_bytes > max_bytes:
-        raise HTTPException(
-            status_code=422,
-            detail=f"El archivo supera el máximo de {max_bytes // (1024 * 1024)} MB "
-            f"permitido para '{payload.purpose}'",
+        detail = (
+            f"El archivo supera el máximo de {_mb(max_bytes)} MB "
+            f"permitido para '{payload.purpose}'"
         )
+        premium_limit = settings.premium_max_bytes_by_purpose.get(payload.purpose)
+        if premium_limit is not None and not premium and payload.size_bytes <= premium_limit:
+            detail += f". Con Premium podés subir archivos de hasta {_mb(premium_limit)} MB"
+        raise HTTPException(status_code=422, detail=detail)
 
     object_key = build_object_key(payload.purpose, payload.content_type)
     upload_url = generate_upload_url(object_key, payload.content_type, payload.size_bytes)

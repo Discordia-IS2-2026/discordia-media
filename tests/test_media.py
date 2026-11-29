@@ -259,7 +259,7 @@ def test_presign_attachment_acepta_imagenes_pdf_y_videos_hasta_10_mb(content_typ
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize("content_type", ["application/zip", "text/plain", "image/svg+xml"])
+@pytest.mark.parametrize("content_type", ["image/svg+xml", "text/html", "application/x-msdownload"])
 def test_presign_attachment_rechaza_otros_formatos(content_type):
     response = client.post(
         "/media/presign",
@@ -378,3 +378,208 @@ def test_copy_media_solo_copia_adjuntos(object_key):
 
     assert response.status_code == 422
     mock_client.copy_object.assert_not_called()
+
+
+MB = 1024 * 1024
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _presign_attachment(content_type: str, size_bytes: int, headers: dict | None = None):
+    return client.post(
+        "/media/presign",
+        json={"purpose": "attachment", "content_type": content_type, "size_bytes": size_bytes},
+        headers=headers or {"x-user-id": "11111111-1111-4111-8111-111111111111"},
+    )
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain", "application/zip", DOCX, XLSX],
+)
+def test_adjunto_acepta_los_formatos_permitidos(content_type):
+    with patch("app.main.generate_upload_url", return_value="https://storage.example/x"):
+        response = _presign_attachment(content_type, 1000)
+
+    assert response.status_code == 200
+    assert response.json()["object_key"].startswith("attachment/")
+
+
+@pytest.mark.parametrize(
+    "content_type", ["application/x-msdownload", "image/svg+xml", "text/html", "video/x-msvideo", "application/javascript"]
+)
+def test_adjunto_rechaza_formato_no_soportado_con_error_descriptivo(content_type):
+    response = _presign_attachment(content_type, 1000)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "Formato no soportado para 'attachment'" in detail
+    assert "Permitidos:" in detail
+    assert "application/pdf" in detail
+
+
+@pytest.mark.parametrize(
+    "content_type,extension", [("text/plain", ".txt"), ("application/zip", ".zip"), (DOCX, ".docx"), (XLSX, ".xlsx"), ("image/gif", ".gif")]
+)
+def test_adjunto_usa_una_extension_legible_en_la_key(content_type, extension):
+    with patch("app.main.generate_upload_url", return_value="https://storage.example/x"):
+        response = _presign_attachment(content_type, 1000)
+
+    assert response.json()["object_key"].endswith(extension)
+
+
+def test_adjunto_de_hasta_10_mb_no_consulta_a_billing():
+    with patch("app.main.is_premium") as premium, patch(
+        "app.main.generate_upload_url", return_value="https://storage.example/x"
+    ):
+        response = _presign_attachment("application/pdf", 10 * MB)
+
+    assert response.status_code == 200
+    premium.assert_not_called()
+
+
+def test_adjunto_de_mas_de_10_mb_se_rechaza_si_no_es_premium():
+    with patch("app.main.is_premium", return_value=False):
+        response = _presign_attachment("application/pdf", 10 * MB + 1)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "supera el máximo de 10 MB permitido para 'attachment'" in detail
+    assert "Premium" in detail and "50 MB" in detail
+
+
+def test_adjunto_de_mas_de_10_mb_se_acepta_si_es_premium():
+    with patch("app.main.is_premium", return_value=True) as premium, patch(
+        "app.main.generate_upload_url", return_value="https://storage.example/x"
+    ):
+        response = _presign_attachment("application/pdf", 50 * MB)
+
+    assert response.status_code == 200
+    premium.assert_called_once()
+
+
+def test_adjunto_de_mas_de_50_mb_se_rechaza_incluso_siendo_premium():
+    with patch("app.main.is_premium", return_value=True):
+        response = _presign_attachment("application/pdf", 50 * MB + 1)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "supera el máximo de 50 MB permitido para 'attachment'" in detail
+    assert "Con Premium" not in detail
+
+
+def test_adjunto_de_mas_de_50_mb_no_sugiere_premium_si_no_lo_es():
+    with patch("app.main.is_premium", return_value=False):
+        response = _presign_attachment("application/pdf", 60 * MB)
+
+    assert response.status_code == 422
+    assert "Con Premium" not in response.json()["detail"]
+
+
+def test_otros_propositos_no_consultan_a_billing_ni_cambian_su_limite():
+    with patch("app.main.is_premium", return_value=True) as premium:
+        response = client.post(
+            "/media/presign",
+            json={"purpose": "avatar", "content_type": "image/png", "size_bytes": 6 * MB},
+            headers={"x-user-id": "11111111-1111-4111-8111-111111111111"},
+        )
+
+    assert response.status_code == 422
+    assert "supera el máximo de 5 MB" in response.json()["detail"]
+    premium.assert_not_called()
+
+
+def test_adjunto_pasa_la_identidad_y_el_authorization_a_billing():
+    with patch("app.main.is_premium", return_value=True) as premium, patch(
+        "app.main.generate_upload_url", return_value="https://storage.example/x"
+    ):
+        _presign_attachment(
+            "application/pdf",
+            20 * MB,
+            headers={"x-user-id": "user-1", "authorization": "Bearer abc", "x-trace-id": "trace-1"},
+        )
+
+    premium.assert_called_once_with("user-1", "Bearer abc", "trace-1")
+
+
+def test_la_url_firmada_incluye_el_content_length_en_todos_los_propositos():
+    #Sin mock de generate_upload_url: firma de verdad con boto3 (no hace red).
+    from urllib.parse import parse_qs, urlparse
+
+    for purpose, content_type in [("attachment", "application/pdf"), ("avatar", "image/png")]:
+        response = client.post(
+            "/media/presign",
+            json={"purpose": purpose, "content_type": content_type, "size_bytes": 12345},
+        )
+        signed = parse_qs(urlparse(response.json()["upload_url"]).query)["X-Amz-SignedHeaders"][0]
+        assert "content-length" in signed.split(";")
+
+
+def test_adjuntos_de_video_siguen_permitidos():
+    with patch("app.main.generate_upload_url", return_value="https://storage.example/x"):
+        response = _presign_attachment("video/mp4", 1000)
+
+    assert response.status_code == 200
+    assert response.json()["object_key"].endswith(".mp4")
+
+
+# --- app/premium.py -------------------------------------------------------
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_is_premium_true_cuando_billing_dice_active_true():
+    from app.premium import is_premium
+
+    with patch("app.premium.urllib.request.urlopen", return_value=_FakeResponse(b'{"data": {"active": true, "validUntil": "2027-01-01T00:00:00Z"}}')) as urlopen:
+        assert is_premium("user-1", "Bearer abc", "trace-1") is True
+
+    request = urlopen.call_args.args[0]
+    assert request.full_url.endswith("/billing/me/premium/benefits")
+    assert request.get_header("X-user-id") == "user-1"
+    assert request.get_header("Authorization") == "Bearer abc"
+    assert request.get_header("X-trace-id") == "trace-1"
+
+
+def test_is_premium_false_cuando_billing_dice_active_false():
+    from app.premium import is_premium
+
+    with patch("app.premium.urllib.request.urlopen", return_value=_FakeResponse(b'{"data": {"active": false, "validUntil": null}}')):
+        assert is_premium("user-1", "Bearer abc") is False
+
+
+def test_is_premium_false_sin_usuario_y_sin_llamar_a_billing():
+    from app.premium import is_premium
+
+    with patch("app.premium.urllib.request.urlopen") as urlopen:
+        assert is_premium(None, "Bearer abc") is False
+
+    urlopen.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [OSError("billing caido"), TimeoutError("lento")])
+def test_is_premium_false_si_billing_falla(failure):
+    from app.premium import is_premium
+
+    with patch("app.premium.urllib.request.urlopen", side_effect=failure):
+        assert is_premium("user-1", "Bearer abc") is False
+
+
+@pytest.mark.parametrize("body", [b"no es json", b"[]", b'{"data": {"active": "true"}}', b'{"data": {"valid": 1}}', b'{"active": true}'])
+def test_is_premium_false_si_la_respuesta_es_inesperada(body):
+    from app.premium import is_premium
+
+    with patch("app.premium.urllib.request.urlopen", return_value=_FakeResponse(body)):
+        assert is_premium("user-1", "Bearer abc") is False

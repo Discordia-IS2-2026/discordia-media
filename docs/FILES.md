@@ -92,6 +92,18 @@ cuando alguien reemplaza su avatar.
 **Ejemplo**: `build_object_key("avatar", "image/png")` devuelve algo
 como `avatar/3f9a1c2e-....png` — nunca `mi-foto-de-perfil.png`.
 
+## `app/premium.py`
+
+**Qué hace**: `is_premium(user_id, authorization, trace_id)` le pregunta a
+Billing (`GET /billing/me/premium/benefits`) si el usuario tiene Premium
+activo. Billing responde `{"data": {"active": true, ...}}`; solo exige el
+header `x-user-id` (el gateway lo inyecta desde el JWT), y se mandan también
+`Authorization` y `x-internal-token` como hace el gateway. Si Billing no
+responde, tarda más de `BILLING_TIMEOUT_SECONDS` o devuelve algo inesperado,
+el usuario se trata como NO Premium (límite de 10 MB): falla del lado seguro.
+`POST /media/presign` solo consulta a Billing cuando el archivo declarado
+supera el límite estándar, así que los archivos chicos no dependen de Billing.
+
 ## `app/main.py`
 
 **Qué hace**: expone los endpoints HTTP reales. `POST /media/presign`
