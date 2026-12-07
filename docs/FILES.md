@@ -80,7 +80,11 @@ que alguien intente manipular la ruta del archivo. `generate_upload_url`
 le pide a `boto3` que firme una URL de tipo `PUT`, válida por 5
 minutos — esa es la "URL presignada": ya trae la autorización
 incluida, así el cliente puede subir directo sin tener las
-credenciales reales del bucket. `build_public_url` arma la URL final
+credenciales reales del bucket. El tamaño declarado (`ContentLength`)
+entra en la firma: si el `PUT` manda otro tamaño, el storage lo rechaza,
+así el límite por purpose vale también para lo que de verdad se sube.
+`head_object` devuelve el tamaño y el tipo reales de un objeto ya subido
+(o `None` si no existe). `build_public_url` arma la URL final
 para guardar en otro servicio (ej. el perfil de un usuario).
 `delete_object` borra un archivo — se usa para no dejar huérfanos
 cuando alguien reemplaza su avatar.
@@ -88,12 +92,30 @@ cuando alguien reemplaza su avatar.
 **Ejemplo**: `build_object_key("avatar", "image/png")` devuelve algo
 como `avatar/3f9a1c2e-....png` — nunca `mi-foto-de-perfil.png`.
 
+## `app/premium.py`
+
+**Qué hace**: `is_premium(user_id, authorization, trace_id)` le pregunta a
+Billing (`GET /billing/me/premium/benefits`) si el usuario tiene Premium
+activo. Billing responde `{"data": {"active": true, ...}}`; solo exige el
+header `x-user-id` (el gateway lo inyecta desde el JWT), y se mandan también
+`Authorization` y `x-internal-token` como hace el gateway. Si Billing no
+responde, tarda más de `BILLING_TIMEOUT_SECONDS` o devuelve algo inesperado,
+el usuario se trata como NO Premium (límite de 10 MB): falla del lado seguro.
+`POST /media/presign` solo consulta a Billing cuando el archivo declarado
+supera el límite estándar, así que los archivos chicos no dependen de Billing.
+
 ## `app/main.py`
 
 **Qué hace**: expone los endpoints HTTP reales. `POST /media/presign`
 valida tipo y tamaño (usando `config.py`), y si pasa, llama a
-`storage.py` para generar la URL firmada. `DELETE /media/{object_key}`
-borra un archivo. `GET /livez` responde `200` sin tocar nada externo.
+`storage.py` para generar la URL firmada. `GET /media/objects/{object_key}`
+devuelve `size_bytes` y `content_type` reales de un archivo subido (404 si
+no existe): messaging lo usa para validar los adjuntos de un mensaje.
+`POST /media/copy` (`{"object_key": "attachment/..."}`) copia un adjunto en el
+storage con una key nueva y devuelve `object_key` y `public_url` (404 si no existe,
+422 si no es un adjunto): messaging lo usa al reenviar un mensaje, para que el
+reenviado tenga su propia copia. Es interno: el gateway no la expone.
+`DELETE /media/{object_key}` borra un archivo. `GET /livez` responde `200` sin tocar nada externo.
 `GET /readyz` sí llama a `head_bucket` contra el storage real — si no
 responde, da `503` con el motivo, en vez de colgarse o mentir que está
 bien.

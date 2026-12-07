@@ -3,6 +3,7 @@ import uuid
 
 import boto3
 from botocore.client import Config
+from botocore.exceptions import ClientError
 
 from .config import settings
 
@@ -32,18 +33,32 @@ _presign_client = boto3.client(
 PRESIGN_EXPIRATION_SECONDS = 300  # 5 minutos para completar la subida
 
 
+#Extensiones para los tipos cuyo subtipo MIME no sirve como extension
+#("text/plain" -> "plain", "...wordprocessingml.document" -> larguisimo).
+EXTENSION_BY_CONTENT_TYPE = {
+    "text/plain": "txt",
+    "application/zip": "zip",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+}
+
+
 def build_object_key(purpose: str, content_type: str) -> str:
-    extension = content_type.split("/")[-1]
+    extension = EXTENSION_BY_CONTENT_TYPE.get(content_type, content_type.split("/")[-1])
     return f"{purpose}/{uuid.uuid4()}.{extension}"
 
 
-def generate_upload_url(object_key: str, content_type: str) -> str:
+#ContentLength entra en la firma (X-Amz-SignedHeaders): si el PUT manda otro
+#tamaño, el storage lo rechaza. Sin esto el límite por purpose solo valdría
+#para lo que el cliente declara al pedir el presign.
+def generate_upload_url(object_key: str, content_type: str, size_bytes: int) -> str:
     return _presign_client.generate_presigned_url(
         ClientMethod="put_object",
         Params={
             "Bucket": settings.storage_bucket,
             "Key": object_key,
             "ContentType": content_type,
+            "ContentLength": size_bytes,
         },
         ExpiresIn=PRESIGN_EXPIRATION_SECONDS,
     )
@@ -75,6 +90,30 @@ def ensure_public_read_policy() -> None:
         Policy=public_read_policy(settings.storage_bucket),
     )
 
+#Tamaño y tipo reales de un objeto ya subido, o None si no existe.
+#Lo usa messaging para no confiar en lo que declara el cliente de un adjunto.
+def head_object(object_key: str) -> dict | None:
+    try:
+        response = _client.head_object(Bucket=settings.storage_bucket, Key=object_key)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            return None
+        raise
+    return {
+        "size_bytes": response["ContentLength"],
+        "content_type": response.get("ContentType", "application/octet-stream"),
+    }
+
 #Usado al reemplazar o eliminar media, para no dejar archivos huerfanos
 def delete_object(object_key: str) -> None:
     _client.delete_object(Bucket=settings.storage_bucket, Key=object_key)
+
+#Copia del lado del storage (sin bajar el archivo). Lo usa messaging al reenviar
+#un mensaje: el reenviado tiene su propia copia, asi borrar uno no rompe el otro.
+def copy_object(source_key: str, target_key: str) -> None:
+    _client.copy_object(
+        Bucket=settings.storage_bucket,
+        Key=target_key,
+        CopySource={"Bucket": settings.storage_bucket, "Key": source_key},
+        MetadataDirective="COPY",
+    )

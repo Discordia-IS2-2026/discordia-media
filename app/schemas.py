@@ -16,3 +16,18 @@ class PresignResponse(BaseModel):
     public_url: str
     object_key: str
     expires_in_seconds: int
+
+
+class MediaObject(BaseModel):
+    object_key: str
+    size_bytes: int
+    content_type: str
+
+
+class CopyRequest(BaseModel):
+    object_key: str = Field(..., examples=["attachment/0b6e....png"])
+
+
+class CopyResponse(BaseModel):
+    object_key: str
+    public_url: str
